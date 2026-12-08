@@ -10,6 +10,7 @@ import com.flashcart.common.security.OperatorAccessLog;
 import com.flashcart.inventory.api.dto.ReleaseRequest;
 import com.flashcart.inventory.api.dto.ReservationResponse;
 import com.flashcart.inventory.api.dto.ReserveRequest;
+import com.flashcart.inventory.domain.Reservation;
 import com.flashcart.inventory.service.ReservationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -35,6 +36,9 @@ public class ReservationController {
 
 	/** What a member of staff listing a customer's reservations is recorded as having done. */
 	static final String READ_LIST = "READ_RESERVATION_LIST";
+
+	/** What a member of staff opening one of a customer's reservations is recorded as having done. */
+	static final String READ_ONE = "READ_RESERVATION";
 
 	private final ReservationService reservations;
 	private final CallerIdentity caller;
@@ -75,10 +79,26 @@ public class ReservationController {
 				.body(response);
 	}
 
+	/**
+	 * Staff opening one reservation, which says whose it is and what they bought. See ADR 0082.
+	 *
+	 * <p>Looked up before it is recorded, unlike the listing, because the record has to say whose it was and
+	 * only the row knows. Nothing has left the service by then. An unknown key records nothing: nobody's data
+	 * was there to read.
+	 */
 	@GetMapping("/{reservationKey}")
-	@Operation(summary = "Fetch a reservation by its key")
-	public ReservationResponse get(@PathVariable String reservationKey) {
-		return ReservationResponse.from(reservations.get(reservationKey));
+	@Operation(summary = "Fetch a reservation by its key",
+			description = "Warehouse or operator. Recorded before it answers, unless it is your own, and a read "
+					+ "that cannot be recorded is refused. The customer can see that staff looked. See ADR 0082.")
+	public ReservationResponse get(
+			@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+			@PathVariable String reservationKey) {
+		String reader = caller.require(authorization);
+		Reservation reservation = reservations.get(reservationKey);
+		if (!reservation.getCustomerId().equals(reader)) {
+			accessLog.record(reader, READ_ONE, reservationKey, reservation.getCustomerId());
+		}
+		return ReservationResponse.from(reservation);
 	}
 
 	/**
