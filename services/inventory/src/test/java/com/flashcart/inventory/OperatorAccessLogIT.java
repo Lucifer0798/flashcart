@@ -183,6 +183,111 @@ class OperatorAccessLogIT extends AbstractInventoryIT {
 		assertThat(rows(customer)).isEqualTo(1);
 	}
 
+	// --- opening one reservation (ADR 0082) ------------------------------------------------------------
+
+	@Test
+	@DisplayName("the warehouse opening one reservation sees its lines, and that is recorded under its key")
+	@SuppressWarnings("unchecked")
+	void openingOneReservationIsRecorded() {
+		String customer = customer("one");
+		String key = reservationFor(customer);
+
+		ResponseEntity<Map> read = rest.exchange(RESERVATIONS + "/" + key, HttpMethod.GET,
+				new HttpEntity<>(role(AccessTokens.WAREHOUSE)), Map.class);
+
+		assertThat(read.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(read.getBody()).containsEntry("customerId", customer).containsEntry("reservationKey", key);
+		assertThat((List<Map<String, Object>>) read.getBody().get("lines")).hasSize(1);
+		Map<String, Object> row = jdbc.queryForMap("select * from operator_access_log where customer_id = ?", customer);
+		assertThat(row).containsEntry("operator_id", "staff-" + AccessTokens.WAREHOUSE)
+				.containsEntry("action", "READ_RESERVATION")
+				.containsEntry("resource_id", key);
+		assertThat(row.get("correlation_id")).isNotNull();
+	}
+
+	@Test
+	@DisplayName("an operator opening one is recorded the same way")
+	void anOperatorOpeningOneIsRecorded() {
+		String customer = customer("one-operator");
+		String key = reservationFor(customer);
+
+		assertThat(status(RESERVATIONS + "/" + key, role(AccessTokens.OPERATOR))).isEqualTo(HttpStatus.OK);
+
+		assertThat(rows(customer)).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("a key nobody holds is a 404 and records nothing: there was nobody's data to read")
+	void anUnknownKeyRecordsNothing() {
+		String key = uniqueKey("nobody");
+
+		assertThat(status(RESERVATIONS + "/" + key, role(AccessTokens.WAREHOUSE))).isEqualTo(HttpStatus.NOT_FOUND);
+
+		assertThat(jdbc.queryForObject("select count(*) from operator_access_log where resource_id = ?", Long.class, key))
+				.isZero();
+	}
+
+	@Test
+	@DisplayName("a member of staff opening their own leaves nothing")
+	void openingYourOwnIsNotRecorded() {
+		String staff = "staff-" + AccessTokens.WAREHOUSE;
+		String key = reservationFor(staff);
+		long before = rows(staff);
+
+		assertThat(status(RESERVATIONS + "/" + key, role(AccessTokens.WAREHOUSE))).isEqualTo(HttpStatus.OK);
+
+		assertThat(rows(staff)).isEqualTo(before);
+	}
+
+	@Test
+	@DisplayName("if opening one cannot be recorded, nothing about it is shown")
+	void anUnrecordableOpenIsRefused() {
+		String key = reservationFor(customer("one-unrecordable"));
+
+		jdbc.execute("alter table operator_access_log rename to operator_access_log_hidden");
+		try {
+			ResponseEntity<String> response = rest.exchange(RESERVATIONS + "/" + key, HttpMethod.GET,
+					new HttpEntity<>(role(AccessTokens.WAREHOUSE)), String.class);
+
+			assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+			assertThat(response.getBody()).doesNotContain("reservationKey", "LOG-KEPT", "one-unrecordable");
+		}
+		finally {
+			jdbc.execute("alter table operator_access_log_hidden rename to operator_access_log");
+		}
+	}
+
+	@Test
+	@DisplayName("only the warehouse and operators may open one, and a refusal records nothing")
+	void othersCannotOpenOne() {
+		String customer = customer("one-refused");
+		String key = reservationFor(customer);
+
+		assertThat(status(RESERVATIONS + "/" + key, shopper(customer))).isEqualTo(HttpStatus.FORBIDDEN);
+		assertThat(status(RESERVATIONS + "/" + key, role(AccessTokens.SUPPORT))).isEqualTo(HttpStatus.FORBIDDEN);
+		assertThat(status(RESERVATIONS + "/" + key, forged())).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+		assertThat(rows(customer)).isZero();
+	}
+
+	@Test
+	@DisplayName("the customer sees which reservation staff opened, and not who")
+	void aCustomerSeesWhichOneWasOpened() {
+		String customer = customer("one-mine");
+		String key = reservationFor(customer);
+		assertThat(status(RESERVATIONS + "/" + key, role(AccessTokens.WAREHOUSE))).isEqualTo(HttpStatus.OK);
+
+		ResponseEntity<List> mine = rest.exchange(MINE, HttpMethod.GET, new HttpEntity<>(shopper(customer)), List.class);
+
+		List<Map<String, Object>> entries = mine.getBody();
+		assertThat(entries).singleElement().satisfies(entry -> {
+			assertThat(entry).containsOnlyKeys("action", "description", "resourceId", "readAt");
+			assertThat(entry).containsEntry("action", "READ_RESERVATION")
+					.containsEntry("description", "A member of staff viewed one of your reservations")
+					.containsEntry("resourceId", key);
+		});
+	}
+
 	// --- who may make it ------------------------------------------------------------------------------
 
 	@Test
@@ -368,6 +473,14 @@ class OperatorAccessLogIT extends AbstractInventoryIT {
 		String customer = customer(prefix);
 		createAReservationFor(customer);
 		return customer;
+	}
+
+	private String reservationFor(String customer) {
+		String sku = uniqueSku("LOG-KEPT");
+		createStock(sku, 5);
+		String key = uniqueKey("log");
+		assertThat(reserve(key, customer, sku, 1).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+		return key;
 	}
 
 	private void createAReservationFor(String customer) {

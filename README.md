@@ -982,7 +982,9 @@ for itself rather than trusting the gateway. And "who read my data" is one `GET 
 service, five of them now, for support and for the customer alike, because each service keeps its own log.
 Inventory is the fifth: the warehouse's read of a customer's reservations is recorded like any other, and
 support reads that log rather than the warehouse. See
-[ADR 0067](docs/adr/0067-the-warehouses-read-goes-on-the-record.md).
+[ADR 0067](docs/adr/0067-the-warehouses-read-goes-on-the-record.md). Opening one reservation by its key is
+recorded too, under that key, so the customer sees which one
+([ADR 0082](docs/adr/0082-opening-one-is-reading-it.md)).
 
 ## Breaking it on purpose
 

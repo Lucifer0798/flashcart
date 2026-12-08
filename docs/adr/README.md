@@ -86,3 +86,4 @@ when someone revisits it in six months.
 | [0079](0079-a-stolen-token-cannot-sign-you-out.md) | A stolen token cannot sign you out | Accepted |
 | [0080](0080-a-download-is-not-a-secret.md) | A download is not a secret | Accepted |
 | [0081](0081-the-stack-comes-back-by-itself.md) | The stack comes back by itself | Accepted |
+| [0082](0082-opening-one-is-reading-it.md) | Opening one is reading it | Accepted |

@@ -119,6 +119,7 @@ public class OperatorAccessLogReader {
 			Map.entry("READ_PAYMENT_LIST", "A member of staff viewed your payments"),
 			Map.entry("READ_SHIPMENT", "A member of staff viewed one of your parcels"),
 			Map.entry("READ_SHIPMENT_LIST", "A member of staff viewed your parcels"),
+			Map.entry("READ_RESERVATION", "A member of staff viewed one of your reservations"),
 			Map.entry("READ_RESERVATION_LIST", "A member of staff viewed your reservations"),
 			Map.entry("READ_NOTICES", "A member of staff viewed the emails we sent you"),
 			Map.entry("RESEND_NOTICE", "A member of staff sent one of our emails to you again"),
