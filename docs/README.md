@@ -103,6 +103,7 @@ Grouped by what they are about rather than by number. Chronological order is in
 - [0080](adr/0080-a-download-is-not-a-secret.md) — A download is not a secret
 - [0081](adr/0081-the-stack-comes-back-by-itself.md) — The stack comes back by itself
 - [0082](adr/0082-opening-one-is-reading-it.md) — Opening one is reading it
+- [0083](adr/0083-the-clock-starts-when-you-can-see-it.md) — The clock starts when you can see it
 - [0028](adr/0028-looking-is-not-acting.md) — Looking is not acting
 - [0029](adr/0029-an-operator-read-was-a-silence.md) — An operator read was a silence
 - [0034](adr/0034-who-read-my-data.md) — Who read my data

@@ -139,11 +139,16 @@ DLQ_AFTER=$(dlq)
 
 # --- 4. the books -----------------------------------------------------------------------------------------
 set +e
-python - "$RESULTS/$LABEL.json" "$PREFIX" "$SKU" "$UNITS" "$NO_SHOW_PERCENT" "$DLQ_BEFORE" "$DLQ_AFTER" "$ROOT" <<'PY' | tee "$RESULTS/$LABEL.books"
+python - "$RESULTS/$LABEL.json" "$PREFIX" "$SKU" "$UNITS" "$NO_SHOW_PERCENT" "$DLQ_BEFORE" "$DLQ_AFTER" "$ROOT" "$HOLD_SECONDS" <<'PY' | tee "$RESULTS/$LABEL.books"
 import json, subprocess, sys
 k6 = json.load(open(sys.argv[1]))
 prefix, sku, units, no_show, dlq_before, dlq_after, root = (sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]),
                                                             int(sys.argv[6]), int(sys.argv[7]), sys.argv[8])
+hold_ms = int(sys.argv[9]) * 1000
+# Measured from when the look that first showed the hold was asked. A waiter looks two seconds after the last answer,
+# so the hold can have started up to that long before the asking. Anything beyond came off it before the shopper could
+# see it. See ADR 0083.
+SEEING_MS = 5000
 
 def sql(db, query):
     out = subprocess.run(['docker', 'compose', 'exec', '-T', 'postgres', 'psql', '-U', 'flashcart', '-d', 'flashcart_' + db,
@@ -187,7 +192,8 @@ print(f"waiters joined:                {k6['joined']} of {k6['waiters']}   (fail
 print(f"told it was back:              {k6['told']}   never told: {k6['notTold']}   no-shows among the told: {k6['noShow']}")
 print(f"told and served:               {k6['toldShipped']}   cancelled: {k6['toldCancelled']}   refused: {k6['toldRefused']}   stuck: {k6['toldStuck']}")
 print(f"strangers served:              {k6['strangerShipped']} of {k6['strangers']}   (cancelled {k6['strangerCancelled']}, other {k6['strangerOther']})")
-for name, label in (('toldAfterMs', 'told after the restock ms'), ('shippedAfterToldMs', 'shipped after being told ms')):
+for name, label in (('toldAfterMs', 'told after the restock ms'), ('shippedAfterToldMs', 'shipped after being told ms'),
+                    ('holdLeftWhenToldMs', 'hold left when told ms')):
     t = k6.get(name) or {}
     if t.get('max'):
         print(f"{label + ':':31}min {t['min']:.0f}  med {t['med']:.0f}  max {t['max']:.0f}")
@@ -225,6 +231,12 @@ if holds.get('EXPIRED', 0) != k6['noShow']:
     wrong.append(f"{holds.get('EXPIRED', 0)} holds lapsed, but {k6['noShow']} told shoppers never came back")
 if holds.get('ADOPTED', 0) != k6['toldShipped']:
     wrong.append(f"{holds.get('ADOPTED', 0)} holds taken over by a checkout, {k6['toldShipped']} told shoppers served")
+left = k6.get('holdLeftWhenToldMs') or {}
+if k6['told'] and not left.get('max'):
+    wrong.append('no told shopper saw how long their unit was held for')
+elif left.get('min') is not None and left['min'] < hold_ms - SEEING_MS:
+    wrong.append(f"a told shopper saw {left['min'] / 1000:.1f}s of a {hold_ms / 1000:.0f}s hold: the clock started before "
+                 f"they could know")
 if reserved != 0:
     wrong.append(f'{reserved} units still held')
 if on_hand != units - shipped:

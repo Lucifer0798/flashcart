@@ -9,6 +9,7 @@ import com.flashcart.inventory.domain.Reservation;
 import com.flashcart.inventory.domain.ReservationStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -89,4 +90,20 @@ public interface ReservationRepository extends JpaRepository<Reservation, UUID> 
 			""", nativeQuery = true)
 	List<UUID> claimWaitlistHolds(@Param("customerId") String customerId, @Param("sku") String sku,
 			@Param("now") Instant now, @Param("maxRows") int maxRows);
+
+	/**
+	 * Restart these holds' clocks so they run until {@code until}. Only ever later, and only while still
+	 * held: a hold adopted, released or expired in the meantime is not brought back. See ADR 0083.
+	 *
+	 * @return how many holds were given the later expiry
+	 */
+	@Modifying
+	@Query(value = """
+			update reservations
+			   set expires_at = :until, updated_at = now()
+			 where id in (:ids)
+			   and status = 'HELD'
+			   and expires_at < :until
+			""", nativeQuery = true)
+	int holdUntil(@Param("ids") List<UUID> ids, @Param("until") Instant until);
 }

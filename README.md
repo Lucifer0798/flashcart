@@ -687,6 +687,11 @@ start. The rush at the restock was not. It emptied the order service's connectio
 committed without the command that starts their saga. The order and its command now commit together. See
 [ADR 0078](docs/adr/0078-the-queue-decides-who-gets-it.md).
 
+Telling a thousand waiters takes seconds, and each hold's clock used to start before any of them could see it. A hold
+now runs its whole time from the moment the delivery commits, and the run fails if a told shopper had more than five
+seconds less than the full hold when they asked the look that showed it. See
+[ADR 0083](docs/adr/0083-the-clock-starts-when-you-can-see-it.md).
+
 ## Who is asking
 
 ```bash
