@@ -1,12 +1,15 @@
 package com.flashcart.inventory;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,9 +25,11 @@ import com.flashcart.inventory.api.dto.ReservationResponse;
 import com.flashcart.inventory.api.dto.StockResponse;
 import com.flashcart.inventory.domain.ReservationStatus;
 import com.flashcart.inventory.messaging.AccountClosedListener;
+import com.flashcart.inventory.repository.ReservationRepository;
 import com.flashcart.inventory.service.AccountClosure;
 import com.flashcart.inventory.service.ReservationExpiryService;
 import com.flashcart.inventory.service.ReservationService;
+import com.flashcart.inventory.service.StockService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +40,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,6 +72,15 @@ class WaitlistIT extends AbstractInventoryIT {
 
 	@Autowired
 	private AccountClosure accountClosure;
+
+	@Autowired
+	private StockService stockService;
+
+	@Autowired
+	private ReservationRepository reservationRepository;
+
+	/** The default hold, which these tests run with. */
+	private static final Duration HOLD = Duration.ofMinutes(10);
 
 	// --- joining --------------------------------------------------------------------------------
 
@@ -563,7 +579,95 @@ class WaitlistIT extends AbstractInventoryIT {
 		assertThat(second.getBody()).containsEntry("code", "CUSTOMER_LIMIT_EXCEEDED");
 	}
 
+	// --- when a hold's clock starts (ADR 0083) ---------------------------------------------------------
+
+	@Test
+	@DisplayName("a hold runs its full time from when the delivery commits, not from when the queue was read")
+	void aHoldRunsFromTheCommit() {
+		String sku = soldOut();
+		join("shopper-a", sku);
+		String holdKey = "waitlist:" + entryOf("shopper-a", sku).get("id");
+
+		// A delivery that takes a while to commit, as one telling a thousand waiters does.
+		Instant[] committing = new Instant[1];
+		Instant[] firstSeen = new Instant[1];
+		new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+			// The first thing to run once the delivery has committed, before anything the delivery itself
+			// arranged for afterwards: what another connection sees then is what a shopper checking out at
+			// once would find.
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCommit() {
+					firstSeen[0] = CompletableFuture.supplyAsync(() -> jdbc.queryForObject(
+							"select expires_at from reservations where reservation_key = ?", Instant.class, holdKey))
+							.join();
+				}
+			});
+			stockService.receive(sku, 1, "a slow delivery");
+			pause(Duration.ofMillis(1_500));
+			// To the microsecond, as Postgres keeps it: the restart reads the clock after this, often within
+			// the same microsecond.
+			committing[0] = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		});
+
+		Instant expires = jdbc.queryForObject("select expires_at from reservations where reservation_key = ?",
+				Instant.class, holdKey);
+		Instant promised = Instant.parse(jdbc.queryForObject("""
+				select payload->>'heldUntil'
+				  from outbox_messages
+				 where event_type = ?
+				   and payload->>'sku' = ?""", String.class, BackInStock.TYPE, sku));
+		// The whole hold, from the first moment the shopper could see it.
+		assertThat(expires).isAfterOrEqualTo(committing[0].plus(HOLD));
+		// Already, the moment it could be seen. Mending it after the commit would lock every hold just as
+		// its shopper came to check out, and checkout skips a locked hold. See ADR 0083.
+		assertThat(firstSeen[0]).isEqualTo(expires);
+		// The email said the earlier time; the hold outlasts it rather than falling short of it.
+		assertThat(Duration.between(promised, expires)).isGreaterThanOrEqualTo(Duration.ofMillis(1_500));
+		// And the shopper's own view of the queue shows the time they actually have.
+		assertThat(Instant.parse((String) entryOf("shopper-a", sku).get("heldUntil"))).isEqualTo(expires);
+	}
+
+	@Test
+	@DisplayName("restarting a hold's clock never shortens it, and never revives a hold that has ended")
+	void restartingOnlyLengthensLiveHolds() {
+		String sku = soldOut();
+		join("shopper-a", sku);
+		join("shopper-b", sku);
+		receive(sku, 2);
+		UUID live = holdIdOf("shopper-a", sku);
+		UUID ended = holdIdOf("shopper-b", sku);
+		lapseHoldOf("shopper-b", sku);
+		Instant before = jdbc.queryForObject("select expires_at from reservations where id = ?", Instant.class, live);
+
+		Integer shortened = new TransactionTemplate(transactionManager).execute(tx -> reservationRepository
+				.holdUntil(List.of(live), before.minus(Duration.ofMinutes(5))));
+		Integer revived = new TransactionTemplate(transactionManager).execute(tx -> reservationRepository
+				.holdUntil(List.of(ended), Instant.now().plus(HOLD)));
+
+		assertThat(shortened).isZero();
+		assertThat(jdbc.queryForObject("select expires_at from reservations where id = ?", Instant.class, live))
+				.isEqualTo(before);
+		assertThat(revived).isZero();
+		assertThat(reservationStatus("waitlist:" + entryOf("shopper-b", sku).get("id"))).isEqualTo("EXPIRED");
+	}
+
 	// --- helpers -----------------------------------------------------------------------------------
+
+	private UUID holdIdOf(String customerId, String sku) {
+		return jdbc.queryForObject("select id from reservations where reservation_key = ?", UUID.class,
+				"waitlist:" + entryOf(customerId, sku).get("id"));
+	}
+
+	private static void pause(Duration duration) {
+		try {
+			Thread.sleep(duration);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException(ex);
+		}
+	}
 
 	/** Ages a shopper's waitlist hold past its expiry and sweeps, as if they never checked out. */
 	private void lapseHoldOf(String customerId, String sku) {

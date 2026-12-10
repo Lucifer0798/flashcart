@@ -43,6 +43,10 @@ const strangerOther = new Counter('stranger_other');
 
 const toldAfterMs = new Trend('told_after_restock_ms', true);
 const shippedAfterToldMs = new Trend('shipped_after_told_ms', true);
+// How much of the hold was left when the shopper asked the look that first showed it. Measured from the asking, not
+// the answer, so a slow gateway under load does not count against the hold. A clock that started before they could
+// know shows up here as less than the whole hold. See ADR 0083.
+const holdLeftWhenToldMs = new Trend('hold_left_when_told_ms', true);
 
 export const options = {
 	scenarios: { restock: { executor: 'per-vu-iterations', vus: WAITERS + STRANGERS, iterations: 1, maxDuration: '20m' } },
@@ -119,6 +123,7 @@ export default function () {
 	const deadline = RESTOCK_AT + WATCH_SECONDS * 1000;
 	while (Date.now() < deadline) {
 		sleep(2);
+		const askedAt = Date.now();
 		const mine = http.get(`${GATEWAY}/api/v1/inventory/waitlist/mine`, json(token));
 		if (mine.status !== 200) {
 			continue;
@@ -128,6 +133,9 @@ export default function () {
 			told.add(1);
 			const toldAt = Date.now();
 			toldAfterMs.add(toldAt - RESTOCK_AT);
+			if (entry.heldUntil) {
+				holdLeftWhenToldMs.add(Date.parse(entry.heldUntil) - askedAt);
+			}
 			if (shopper % 100 < NO_SHOW_PERCENT) {
 				// Told, and never comes back: the unit held for them has to lapse and go to the next in line.
 				noShow.add(1);
@@ -174,6 +182,7 @@ export function handleSummary(data) {
 		strangerOther: count('stranger_other'),
 		toldAfterMs: trend('told_after_restock_ms'),
 		shippedAfterToldMs: trend('shipped_after_told_ms'),
+		holdLeftWhenToldMs: trend('hold_left_when_told_ms'),
 		durationMs: data.state.testRunDurationMs,
 	};
 	return {

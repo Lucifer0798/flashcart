@@ -3,6 +3,7 @@ package com.flashcart.inventory.service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +37,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -56,6 +59,15 @@ import org.springframework.transaction.support.TransactionTemplate;
  * exists. Unused, it expires like any hold, the units come back through the ledger, and the next
  * waiter is told and held for in turn. See ADR 0045.
  *
+ * <h2>A hold's clock starts when its shopper can know</h2>
+ *
+ * Telling a thousand waiters, and holding a unit for each, is one transaction, and it takes seconds.
+ * Nobody can see their hold until it commits, so a clock started at the claim would spend those seconds
+ * before anyone could use them -- most for whoever the delivery was largest for. Each hold is written
+ * running from the claim, then restarted as the transaction's last act, just before it commits. The
+ * notice still says the earlier time: the hold lasts at least as long as the email promises, never less.
+ * See ADR 0083.
+ *
  * <h2>Where it is triggered from</h2>
  *
  * {@link MovementRecorder}, the one place every quantity change already goes through. Units come back
@@ -70,6 +82,9 @@ public class WaitlistService {
 
 	/** Marks a reservation as a waitlist hold: owned by no order, and adoptable by its customer's. */
 	public static final String HOLD_KEY_PREFIX = "waitlist:";
+
+	/** Holds restarted per statement, well inside Postgres's limit on bind parameters. */
+	private static final int RESTART_CHUNK = 1_000;
 
 	public static String holdKey(UUID entryId) {
 		return HOLD_KEY_PREFIX + entryId;
@@ -238,8 +253,17 @@ public class WaitlistService {
 				// RETURNING promises no order; the queue order is the one worth logging and publishing in.
 				.sorted(Comparator.comparing(WaitlistEntry::getCreatedAt).thenComparing(WaitlistEntry::getId))
 				.toList();
+		// The units for every shopper told are taken in one statement, not one each: the stock row is
+		// locked until this transaction commits, so every update saved here is time a buyer of the SKU
+		// is not waiting. If they cannot all be taken at once, each is tried alone, as before.
+		boolean takenTogether = !told.isEmpty() && stockItems.tryReserve(sku, told.size()) == 1;
+		List<UUID> holds = new ArrayList<>(told.size());
 		for (WaitlistEntry entry : told) {
-			Instant heldUntil = holdFor(entry, at);
+			Reservation hold = takenTogether ? hold(entry, at) : holdFor(entry, at);
+			Instant heldUntil = hold == null ? null : hold.getExpiresAt();
+			if (hold != null) {
+				holds.add(hold.getId());
+			}
 			events.publish(Topics.INVENTORY_EVENTS, new BackInStock(
 					EventMetadata.of(BackInStock.TYPE, entry.getId()),
 					entry.getId().toString(), entry.getSku(), entry.getCustomerId(), at, heldUntil));
@@ -248,7 +272,36 @@ public class WaitlistService {
 			notified.increment(told.size());
 			log.info("{} unit(s) of {} available again; told {} waiting shopper(s)", quantity, sku, told.size());
 		}
+		startClocksAtCommit(sku, holds, at);
 		return told.size();
+	}
+
+	/**
+	 * As the transaction that made these holds is about to commit -- the moment before their shoppers can
+	 * first see them -- give each its full {@code holdTtl} from then.
+	 *
+	 * <p>Before the commit, in the same transaction, and not after it in one of its own. These rows are
+	 * still this transaction's alone, so restarting them locks nothing anybody else is waiting for. A
+	 * restart after the commit locked every hold just as their shoppers began checking out, and checkout
+	 * skips a locked hold rather than wait for it: 174 of 1,000 lost their unit that way. See ADR 0083.
+	 */
+	private void startClocksAtCommit(String sku, List<UUID> holds, Instant claimedAt) {
+		if (holds.isEmpty()) {
+			return;
+		}
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void beforeCommit(boolean readOnly) {
+				Instant committing = clock.instant();
+				int restarted = 0;
+				for (int from = 0; from < holds.size(); from += RESTART_CHUNK) {
+					restarted += reservations.holdUntil(holds.subList(from, Math.min(from + RESTART_CHUNK,
+							holds.size())), committing.plus(holdTtl));
+				}
+				log.info("Restarted {} of {} hold(s) on {} at the commit, {} ms after the claim", restarted,
+						holds.size(), sku, Duration.between(claimedAt, committing).toMillis());
+			}
+		});
 	}
 
 	/**
@@ -260,21 +313,26 @@ public class WaitlistService {
 	 * the stock change that caused it is not rolled back, because refusing a warehouse delivery over a
 	 * courtesy hold would be the wrong way round.
 	 *
-	 * @return when the hold lapses, or null if no unit could be held
+	 * @return the hold, or null if no unit could be held
 	 */
-	private Instant holdFor(WaitlistEntry entry, Instant at) {
+	private Reservation holdFor(WaitlistEntry entry, Instant at) {
 		if (stockItems.tryReserve(entry.getSku(), 1) == 0) {
 			log.warn("Told {} that {} is back but could not hold a unit for them", entry.getCustomerId(),
 					entry.getSku());
 			return null;
 		}
+		return hold(entry, at);
+	}
+
+	/** The hold itself, for a unit already taken out of available stock. */
+	private Reservation hold(WaitlistEntry entry, Instant at) {
 		Instant until = at.plus(holdTtl);
 		Reservation hold = new Reservation(UUID.randomUUID(), holdKey(entry.getId()), entry.getCustomerId(),
 				null, until);
 		hold.addLine(new ReservationLine(UUID.randomUUID(), entry.getSku(), 1));
 		reservations.save(hold);
 		movements.reserved(entry.getSku(), 1, hold.getId(), null);
-		return until;
+		return hold;
 	}
 
 	private static String normalise(String sku) {
