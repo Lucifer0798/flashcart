@@ -692,6 +692,11 @@ now runs its whole time from the moment the delivery commits, and the run fails 
 seconds less than the full hold when they asked the look that showed it. See
 [ADR 0083](docs/adr/0083-the-clock-starts-when-you-can-see-it.md).
 
+The 3,000-waiter run seemed to stop fitting this machine in December. It had not: the runs that failed used a
+one-minute hold, and the one that passed used the harness's default of two minutes. At two minutes it still serves
+every unit to a told shopper, though order now sheds some checkouts with a 503 that the test does not retry. See
+[ADR 0084](docs/adr/0084-the-run-that-stopped-fitting-had-half-the-hold.md).
+
 ## Who is asking
 
 ```bash
