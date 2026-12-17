@@ -1,6 +1,6 @@
 # 0083 — The clock starts when you can see it
 
-**Status:** Accepted · **Date:** 2026-12-10 · **Phase:** post-roadmap · **Closes a gap named in [ADR 0078](0078-the-queue-decides-who-gets-it.md)**
+**Status:** Accepted · **Date:** 2026-12-10 · **Phase:** post-roadmap · **Closes a gap named in [ADR 0078](0078-the-queue-decides-who-gets-it.md)** · **Corrected by [ADR 0084](0084-the-run-that-stopped-fitting-had-half-the-hold.md)**
 
 ## Context
 

@@ -87,4 +87,5 @@ when someone revisits it in six months.
 | [0080](0080-a-download-is-not-a-secret.md) | A download is not a secret | Accepted |
 | [0081](0081-the-stack-comes-back-by-itself.md) | The stack comes back by itself | Accepted |
 | [0082](0082-opening-one-is-reading-it.md) | Opening one is reading it | Accepted |
-| [0083](0083-the-clock-starts-when-you-can-see-it.md) | The clock starts when you can see it | Accepted |
+| [0083](0083-the-clock-starts-when-you-can-see-it.md) | The clock starts when you can see it | Accepted, corrected by 0084 |
+| [0084](0084-the-run-that-stopped-fitting-had-half-the-hold.md) | The run that stopped fitting had half the hold | Accepted |
