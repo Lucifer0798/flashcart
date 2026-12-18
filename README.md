@@ -697,6 +697,10 @@ one-minute hold, and the one that passed used the harness's default of two minut
 every unit to a told shopper, though order now sheds some checkouts with a 503 that the test does not retry. See
 [ADR 0084](docs/adr/0084-the-run-that-stopped-fitting-had-half-the-hold.md).
 
+A told shopper whose order is shed with a 503 and `Retry-After` now sends it again with the same idempotency key, as
+a shopper's app would, up to five tries. The run reports how many orders were sent again. See
+[ADR 0085](docs/adr/0085-a-shed-checkout-comes-back.md).
+
 ## Who is asking
 
 ```bash

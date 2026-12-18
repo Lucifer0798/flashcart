@@ -192,6 +192,7 @@ print(f"waiters joined:                {k6['joined']} of {k6['waiters']}   (fail
 print(f"told it was back:              {k6['told']}   never told: {k6['notTold']}   no-shows among the told: {k6['noShow']}")
 print(f"told and served:               {k6['toldShipped']}   cancelled: {k6['toldCancelled']}   refused: {k6['toldRefused']}   stuck: {k6['toldStuck']}")
 print(f"strangers served:              {k6['strangerShipped']} of {k6['strangers']}   (cancelled {k6['strangerCancelled']}, other {k6['strangerOther']})")
+print(f"orders shed and sent again:    {k6.get('placingRetried', 0)}   (503 with Retry-After, same idempotency key)")
 for name, label in (('toldAfterMs', 'told after the restock ms'), ('shippedAfterToldMs', 'shipped after being told ms'),
                     ('holdLeftWhenToldMs', 'hold left when told ms')):
     t = k6.get(name) or {}

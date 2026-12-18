@@ -89,3 +89,4 @@ when someone revisits it in six months.
 | [0082](0082-opening-one-is-reading-it.md) | Opening one is reading it | Accepted |
 | [0083](0083-the-clock-starts-when-you-can-see-it.md) | The clock starts when you can see it | Accepted, corrected by 0084 |
 | [0084](0084-the-run-that-stopped-fitting-had-half-the-hold.md) | The run that stopped fitting had half the hold | Accepted |
+| [0085](0085-a-shed-checkout-comes-back.md) | A shed checkout comes back | Accepted |
