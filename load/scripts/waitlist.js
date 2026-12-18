@@ -37,6 +37,8 @@ const toldShipped = new Counter('told_shipped');
 const toldCancelled = new Counter('told_cancelled');
 const toldStuck = new Counter('told_stuck');
 const toldRefused = new Counter('told_refused_at_placing');
+// Placing an order that was shed with a 503 and Retry-After, and sent again. See ADR 0085.
+const placingRetried = new Counter('placing_retried');
 const strangerShipped = new Counter('stranger_shipped');
 const strangerCancelled = new Counter('stranger_cancelled');
 const strangerOther = new Counter('stranger_other');
@@ -64,10 +66,28 @@ function waitUntil(at) {
 	}
 }
 
+// How many times a shopper sends an order that keeps being shed before giving up, and the longest they wait between.
+const PLACE_ATTEMPTS = 5;
+const LONGEST_RETRY_AFTER_SECONDS = 10;
+
 // Places an order for one unit and watches it settle, as a shopper would.
+//
+// A service with no database connection free in time sheds the request with a 503 and Retry-After (ADR 0019), and so
+// does the gateway when its own pool is full (ADR 0074). Both say "come back". A shopper's app does, with the same
+// idempotency key, so a request that did get through is not placed twice: the same key answers with the order already
+// there. Anything else, or a 503 without Retry-After, is final. See ADR 0085.
 function checkOut(token, shopper) {
-	const placed = http.post(`${GATEWAY}/api/v1/orders`,
-		JSON.stringify({ idempotencyKey: `${PREFIX}-${shopper}`, lines: [{ sku: SKU, quantity: 1 }] }), json(token));
+	const body = JSON.stringify({ idempotencyKey: `${PREFIX}-${shopper}`, lines: [{ sku: SKU, quantity: 1 }] });
+	let placed;
+	for (let attempt = 1; ; attempt++) {
+		placed = http.post(`${GATEWAY}/api/v1/orders`, body, json(token));
+		const retryAfter = Number(placed.headers['Retry-After']);
+		if (placed.status !== 503 || !(retryAfter > 0) || attempt === PLACE_ATTEMPTS) {
+			break;
+		}
+		placingRetried.add(1);
+		sleep(Math.min(retryAfter, LONGEST_RETRY_AFTER_SECONDS));
+	}
 	if (placed.status !== 202) {
 		return { outcome: 'refused', status: placed.status };
 	}
@@ -176,6 +196,7 @@ export function handleSummary(data) {
 		toldShipped: count('told_shipped'),
 		toldCancelled: count('told_cancelled'),
 		toldRefused: count('told_refused_at_placing'),
+		placingRetried: count('placing_retried'),
 		toldStuck: count('told_stuck'),
 		strangerShipped: count('stranger_shipped'),
 		strangerCancelled: count('stranger_cancelled'),
