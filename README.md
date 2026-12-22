@@ -1041,6 +1041,10 @@ for all seven services at once, so a trace kept at the gateway is kept everywher
 trace stays dropped across the outbox hop as well
 ([ADR 0049](docs/adr/0049-loose-ends.md), [ADR 0055](docs/adr/0055-the-sampling-rate-reaches-the-stack.md)).
 
+Zipkin keeps the newest 50,000 spans in memory and drops older traces, so a load run no longer fills its heap. If
+anything else does, it exits and Docker starts it again, rather than sitting unhealthy until someone notices
+([ADR 0086](docs/adr/{F})).
+
 The relay's Kafka template is deliberately **not** observation-enabled. Producer instrumentation
 injects whatever context the relay thread is in — its own scheduled tick — and would overwrite the
 buyer's trace with the sweeper's. See [ADR 0020](docs/adr/0020-a-trace-must-survive-the-outbox.md).

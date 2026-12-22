@@ -106,6 +106,7 @@ Grouped by what they are about rather than by number. Chronological order is in
 - [0083](adr/0083-the-clock-starts-when-you-can-see-it.md) — The clock starts when you can see it
 - [0084](adr/0084-the-run-that-stopped-fitting-had-half-the-hold.md) — The run that stopped fitting had half the hold
 - [0085](adr/0085-a-shed-checkout-comes-back.md) — A shed checkout comes back
+- [0086](adr/0086-a-full-heap-is-a-crash.md) — A full heap is a crash
 - [0028](adr/0028-looking-is-not-acting.md) — Looking is not acting
 - [0029](adr/0029-an-operator-read-was-a-silence.md) — An operator read was a silence
 - [0034](adr/0034-who-read-my-data.md) — Who read my data

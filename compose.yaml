@@ -499,7 +499,13 @@ services:
     environment:
       STORAGE_TYPE: mem
       # Trimmed hard. The default heap is generous for a container that holds minutes of traces.
-      JAVA_OPTS: -Xms128m -Xmx256m
+      # Setting JAVA_OPTS replaces the image's own, so its -XX:+ExitOnOutOfMemoryError has to be said
+      # again: without it a full heap left Zipkin running, unhealthy and deaf, and the restart policy
+      # never fired. scripts/restart-policy-check.py keeps it. See ADR 0086.
+      JAVA_OPTS: -Xms128m -Xmx256m -XX:+ExitOnOutOfMemoryError
+      # The oldest traces are dropped past this many spans, so the heap never fills. About 140,000 of
+      # this stack's spans fill 256 MB; at 50,000 the heap held at 150-187 MiB live. See ADR 0086.
+      MEM_MAX_SPANS: 50000
     ports:
       - "19411:9411"
     healthcheck:
