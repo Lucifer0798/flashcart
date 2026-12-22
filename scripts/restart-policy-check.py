@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fails if a container the stack starts by default would stay down after Docker restarts. See ADR 0081.
+"""Fails if a container the stack starts by default would stay down after Docker restarts, or after its JVM runs out of
+memory. See ADR 0081 and ADR 0086.
 
     python3 scripts/restart-policy-check.py     # `python` on Windows
 
@@ -8,6 +9,10 @@ container exits, and on the way back the engine starts only those with a restart
 one. Postgres, Kafka and the rest stayed down, and the services restarted into a crash loop against them, three days
 running. So every service compose starts by default must say `restart: unless-stopped` or `always`, itself or through
 the anchor it merges. A container behind a profile is started by hand, for a look, and is left alone.
+
+A restart policy only acts on a container that exits. A JVM that runs out of heap does not exit by itself: it keeps
+running, failing every request, until someone restarts it. So a container that sets JAVA_OPTS, which replaces the
+image's own, must keep -XX:+ExitOnOutOfMemoryError in it. Zipkin's did not, and wedged after every big load run.
 
 Reads compose.yaml as text rather than through a YAML library, so it runs on a bare python3, as CI's other checks do.
 Checked against known answers first, because a check that cannot fail is worth less than none.
@@ -18,6 +23,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RESTARTS = ("unless-stopped", "always")
+EXIT_ON_OOM = "-XX:+ExitOnOutOfMemoryError"
 
 
 def blocks(text: str, indent: int) -> dict[str, str]:
@@ -65,6 +71,10 @@ def problems(compose: str) -> list[str]:
             restart = anchors.get(merged.group(1)) if merged else None
         if restart not in RESTARTS:
             found.append(f"{name}: restart is {restart or 'not set'}, so it stays down after Docker restarts")
+        opts = re.search(r"^ {6,}(?:- )?JAVA_OPTS\s*[:=]\s*(.*)$", block, re.M)
+        if opts and EXIT_ON_OOM not in opts.group(1):
+            found.append(f"{name}: JAVA_OPTS replaces the image's and leaves out {EXIT_ON_OOM}, "
+                         "so a JVM out of memory stays up and is never restarted")
     return found
 
 
@@ -84,6 +94,16 @@ def self_check():
         == ["a: restart is not set, so it stays down after Docker restarts"]
     assert problems("x-other: &other\n  mem_limit: 1m\nservices:\n  a:\n    <<: *other\n")
     assert problems("volumes:\n  data:\n") == ["compose has no services"]
+    # JAVA_OPTS, in either form compose takes, must keep the JVM exiting when it runs out of memory.
+    oom = "a: JAVA_OPTS replaces the image's and leaves out -XX:+ExitOnOutOfMemoryError, " \
+        "so a JVM out of memory stays up and is never restarted"
+    running = base + "  a:\n    <<: *base\n    environment:\n"
+    assert problems(running + "      JAVA_OPTS: -Xmx256m -XX:+ExitOnOutOfMemoryError\n") == []
+    assert problems(running + "      - JAVA_OPTS=-Xmx256m -XX:+ExitOnOutOfMemoryError\n") == []
+    assert problems(running + "      JAVA_OPTS: -Xms128m -Xmx256m\n") == [oom]
+    assert problems(running + "      - JAVA_OPTS=-Xmx256m\n") == [oom]
+    assert problems(running + "      JAVA_OPTS: -Xmx256m -XX:-ExitOnOutOfMemoryError\n") == [oom]
+    assert problems(running + "      OTHER_OPTS: -Xmx256m\n") == []
 
 
 def main():
@@ -94,7 +114,8 @@ def main():
                if not re.search(r"^    profiles:", block, re.M)]
     for problem in found:
         print(f"FAIL  {problem}")
-    print(f"{len(checked)} default containers checked, {len(found)} would stay down after Docker restarts")
+    print(f"{len(checked)} default containers checked, {len(found)} would stay down after Docker restarts or an "
+          "out-of-memory JVM")
     sys.exit(1 if found else 0)
 
 
