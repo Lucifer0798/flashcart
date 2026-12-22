@@ -329,6 +329,10 @@ A refund the provider would not take, recorded by an operator as paid another wa
 customer's bank will show ([ADR 0050](docs/adr/0050-the-emails-that-were-not-sent.md)). See [ADR 0044](docs/adr/0044-a-queue-for-what-is-gone.md) and
 [ADR 0045](docs/adr/0045-told-means-yours.md).
 
+The email that stops being true soonest is sent first, so a restock's emails, good only while the hold lasts, go ahead
+of order emails, which keep for a day. The sender keeps going while there is more to send, rather than stopping at
+fifty and waiting ([ADR 0087](docs/adr/0087-what-expires-first-goes-first.md)).
+
 ## The order API
 
 Where a checkout actually happens. Order calls catalog for prices and inventory for stock; it
@@ -1043,7 +1047,7 @@ trace stays dropped across the outbox hop as well
 
 Zipkin keeps the newest 50,000 spans in memory and drops older traces, so a load run no longer fills its heap. If
 anything else does, it exits and Docker starts it again, rather than sitting unhealthy until someone notices
-([ADR 0086](docs/adr/{F})).
+([ADR 0086](docs/adr/0086-a-full-heap-is-a-crash.md)).
 
 The relay's Kafka template is deliberately **not** observation-enabled. Producer instrumentation
 injects whatever context the relay thread is in — its own scheduled tick — and would overwrite the
