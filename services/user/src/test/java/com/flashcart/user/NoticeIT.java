@@ -26,6 +26,8 @@ import com.flashcart.user.api.SupportController;
 import com.flashcart.user.messaging.NoticeListener;
 import com.flashcart.user.notice.NoticeRetention;
 import com.flashcart.user.notice.NoticeSender;
+import com.flashcart.user.notice.Notices;
+import com.flashcart.user.service.PasswordResets;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.mail.internet.MimeMessage;
@@ -52,6 +54,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
+import org.springframework.transaction.PlatformTransactionManager;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -130,6 +134,18 @@ class NoticeIT {
 
 	@Autowired
 	private NoticeRetention retention;
+
+	@Autowired
+	private Notices notices;
+
+	@Autowired
+	private ObjectMapper json;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
+
+	@Autowired
+	private PasswordResets resets;
 
 	@BeforeEach
 	void reset() {
@@ -418,6 +434,58 @@ class NoticeIT {
 
 		assertThat(jdbc.queryForList("select attempts from notices order by attempts", Integer.class))
 				.containsExactly(0, 0, 1);
+	}
+
+	@Test
+	@DisplayName("one run sends the whole backlog, not a fixed number of emails and then a wait")
+	void oneRunDrainsTheBacklog() {
+		Shopper shopper = register();
+		for (int i = 0; i < 120; i++) {
+			listener.onBackInStock(backInStock(UUID.randomUUID(), shopper.id(), future()));
+		}
+
+		assertThat(sender.sendDue()).isEqualTo(120);
+
+		assertThat(mail.sent).hasSize(120);
+	}
+
+	@Test
+	@DisplayName("a run gives the scheduler thread back when its budget is spent, and always sends at least one")
+	void aRunIsBounded() {
+		Shopper shopper = register();
+		for (int i = 0; i < 3; i++) {
+			listener.onBackInStock(backInStock(UUID.randomUUID(), shopper.id(), future()));
+		}
+
+		assertThat(senderWithBudget(Duration.ZERO).sendDue()).isEqualTo(1);
+
+		assertThat(mail.sent).hasSize(1);
+		assertThat(jdbc.queryForObject("select count(*) from notices where status = 'PENDING'", Integer.class)).isEqualTo(2);
+	}
+
+	@Test
+	@DisplayName("an email about a unit held for minutes goes before order emails that were queued first")
+	void whatExpiresSoonestGoesFirst() {
+		Shopper shopper = register();
+		Instant now = Instant.now();
+		listener.onOrderConfirmed(new OrderConfirmed(meta(OrderConfirmed.TYPE, now.minusSeconds(60)), "FC-URG00001", shopper.id()));
+		listener.onOrderConfirmed(new OrderConfirmed(meta(OrderConfirmed.TYPE, now.minusSeconds(50)), "FC-URG00002", shopper.id()));
+		listener.onBackInStock(backInStock(UUID.randomUUID(), shopper.id(), now.plus(Duration.ofMinutes(10))));
+
+		sender.sendDue();
+
+		// Order emails all keep for a day, so among themselves they still go in the order things happened.
+		assertThat(mail.sent).extracting(SimpleMailMessage::getSubject).satisfiesExactly(
+				first -> assertThat(first).startsWith("Back in stock"),
+				second -> assertThat(second).isEqualTo("Order FC-URG00001 confirmed"),
+				third -> assertThat(third).isEqualTo("Order FC-URG00002 confirmed"));
+	}
+
+	@Test
+	@DisplayName("taking the next email from a long backlog reads it in order, rather than sorting all of it")
+	void theQueueIsReadInOrder() {
+		assertThat(jdbc.queryForList("select indexdef from pg_indexes where tablename = 'notices'", String.class))
+				.anySatisfy(index -> assertThat(index).contains("(send_before, occurred_at)", "PENDING"));
 	}
 
 	@Test
@@ -874,6 +942,11 @@ class NoticeIT {
 
 	private Map<String, Object> row(String key) {
 		return jdbc.queryForMap("select * from notices where notice_key = ?", key);
+	}
+
+	private NoticeSender senderWithBudget(Duration budget) {
+		return new NoticeSender(jdbc, notices, mail, json, transactionManager, new SimpleMeterRegistry(),
+				"FlashCart <no-reply@flashcart.local>", budget, resets);
 	}
 
 	private double gauge() {

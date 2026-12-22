@@ -42,6 +42,14 @@ import tools.jackson.databind.ObjectMapper;
  * timeout per tick rather than one per notice. A notice that would be false by the time it went -- its
  * {@code send_before} has passed -- is skipped as stale instead.
  *
+ * <h2>What stops being true soonest goes first</h2>
+ *
+ * A restock tells a thousand shoppers about units held for minutes, while the same rush queues thousands
+ * of order emails that are good for a day. First come, first served sent the order emails while the holds
+ * ran out. So the queue is taken by {@code send_before}, and a run keeps going while anything is due, for
+ * up to the drain budget: it used to stop after fifty and wait for the next tick, however many were left.
+ * It is bounded because the scheduler thread is shared with every other timer here. See ADR 0087.
+ *
  * <h2>In the order things happened</h2>
  *
  * Emails about one order are sent in the order the events occurred. A notice is not due while an older
@@ -69,7 +77,7 @@ public class NoticeSender {
 			                    where earlier.order_number = n.order_number
 			                      and earlier.status = 'PENDING'
 			                      and (earlier.occurred_at, earlier.notice_key) < (n.occurred_at, n.notice_key))
-			 order by n.next_attempt_at, n.occurred_at
+			 order by n.send_before, n.occurred_at
 			 limit 1
 			   for update of n skip locked""";
 
@@ -80,14 +88,14 @@ public class NoticeSender {
 	private final MeterRegistry meters;
 	private final TransactionTemplate transactions;
 	private final String from;
-	private final int batchSize;
+	private final Duration drainBudget;
 	private final PasswordResets resets;
 	private final AtomicLong oldestPending = new AtomicLong();
 
 	public NoticeSender(JdbcTemplate jdbc, Notices notices, JavaMailSender mail, ObjectMapper json,
 			PlatformTransactionManager transactionManager, MeterRegistry meters,
 			@Value("${flashcart.notices.from:FlashCart <no-reply@flashcart.local>}") String from,
-			@Value("${flashcart.notices.batch-size:50}") int batchSize, PasswordResets resets) {
+			@Value("${flashcart.notices.drain-budget:PT5S}") Duration drainBudget, PasswordResets resets) {
 		this.resets = resets;
 		this.jdbc = jdbc;
 		this.notices = notices;
@@ -96,7 +104,7 @@ public class NoticeSender {
 		this.meters = meters;
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.from = from;
-		this.batchSize = batchSize;
+		this.drainBudget = drainBudget;
 		Gauge.builder("flashcart.user.notices.oldest.pending.seconds", oldestPending, AtomicLong::get)
 				.description("How long the oldest unsent email has been waiting")
 				.register(meters);
@@ -115,10 +123,14 @@ public class NoticeSender {
 		}
 	}
 
-	/** Send everything due now, one notice per transaction, stopping at the first refusal. */
+	/**
+	 * Send what is due now, one notice per transaction, until nothing is, the mail server refuses one, or the
+	 * drain budget is spent. Always tries at least one.
+	 */
 	public int sendDue() {
+		long until = System.nanoTime() + drainBudget.toNanos();
 		int handled = 0;
-		while (handled < batchSize) {
+		do {
 			Outcome outcome = transactions.execute(status -> sendOne(Instant.now()));
 			if (outcome == null || outcome == Outcome.NOTHING_DUE) {
 				break;
@@ -128,6 +140,7 @@ public class NoticeSender {
 				break;
 			}
 		}
+		while (System.nanoTime() - until < 0);
 		return handled;
 	}
 

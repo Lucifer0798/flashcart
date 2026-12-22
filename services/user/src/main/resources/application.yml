@@ -115,6 +115,10 @@ flashcart:
     # How often the sender looks for notices due. Short, because a notice is about a unit held for
     # minutes; the backoff for a failing mail server is per notice, not this.
     poll: PT2S
+    # How long one look keeps sending while there is more to send. Without it a run stopped at fifty emails
+    # and waited for the next, and a restock's emails went stale in the queue. Bounded, because every timer in
+    # this service shares one thread, the outbox relay included. See ADR 0087.
+    drain-budget: PT5S
     # How long after the event an email is still worth sending. Past it, skipped as stale: an order
     # confirmation a day late is noise, and one replayed from the topic's history on a first deploy is
     # worse -- which is what happened before this existed. See ADR 0048.
