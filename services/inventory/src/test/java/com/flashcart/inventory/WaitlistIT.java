@@ -15,6 +15,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.flashcart.common.event.EventMetadata;
 import com.flashcart.common.event.message.AccountClosed;
@@ -30,6 +31,10 @@ import com.flashcart.inventory.service.AccountClosure;
 import com.flashcart.inventory.service.ReservationExpiryService;
 import com.flashcart.inventory.service.ReservationService;
 import com.flashcart.inventory.service.StockService;
+import com.flashcart.inventory.service.WaitlistService;
+import jakarta.persistence.EntityManager;
+import org.hibernate.BaseSessionEventListener;
+import org.hibernate.Session;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -78,6 +83,12 @@ class WaitlistIT extends AbstractInventoryIT {
 
 	@Autowired
 	private ReservationRepository reservationRepository;
+
+	@Autowired
+	private WaitlistService waitlistService;
+
+	@Autowired
+	private EntityManager entityManager;
 
 	/** The default hold, which these tests run with. */
 	private static final Duration HOLD = Duration.ofMinutes(10);
@@ -539,6 +550,70 @@ class WaitlistIT extends AbstractInventoryIT {
 				select count(*) from outbox_messages
 				 where event_type = 'ReservationExpired' and payload->>'reservationKey' = ?""",
 				Integer.class, holdKey)).isZero();
+	}
+
+	@Test
+	@DisplayName("the poll shows each queue's place or live hold, newest first, and a hold only while it is live")
+	@SuppressWarnings("unchecked")
+	void thePollShowsEachQueueAsItIs() {
+		// Its own shopper: the others in this class share names, and the poll lists every queue of theirs.
+		String shopper = "poller-" + UUID.randomUUID();
+		String told = soldOut();
+		String waiting = soldOut();
+		join("ahead-of-shopper", waiting);
+		join(shopper, told);
+		join(shopper, waiting);
+		receive(told, 1);
+		String holdKey = "waitlist:" + entryOf(shopper, told).get("id");
+		Instant expires = jdbc.queryForObject("select expires_at from reservations where reservation_key = ?",
+				Instant.class, holdKey);
+
+		List<Map<String, Object>> mine = rest.exchange("/api/v1/inventory/waitlist/mine", HttpMethod.GET,
+				new HttpEntity<>(as(shopper)), List.class).getBody();
+		assertThat(mine).extracting(entry -> entry.get("sku")).containsExactly(waiting, told);
+		assertThat(mine.get(0)).containsEntry("status", "WAITING").containsEntry("ahead", 1);
+		assertThat(mine.get(0).get("heldUntil")).isNull();
+		assertThat(mine.get(1)).containsEntry("status", "NOTIFIED");
+		assertThat(mine.get(1).get("ahead")).isNull();
+		assertThat(Instant.parse((String) mine.get(1).get("heldUntil"))).isEqualTo(expires);
+
+		// Past its expiry but not yet swept: still HELD in the table, and no longer a hold to the shopper.
+		jdbc.update("update reservations set expires_at = now() - interval '1 second' where reservation_key = ?",
+				holdKey);
+		assertThat(reservationStatus(holdKey)).isEqualTo("HELD");
+		assertThat(entryOf(shopper, told).get("heldUntil")).isNull();
+
+		expiryService.sweepBatch();
+		assertThat(reservationStatus(holdKey)).isEqualTo("EXPIRED");
+		assertThat(statusOf(shopper, told)).isEqualTo("NOTIFIED");
+		assertThat(entryOf(shopper, told).get("heldUntil")).isNull();
+	}
+
+	@Test
+	@DisplayName("the poll is one statement, however many queues a shopper is in")
+	void thePollIsOneStatement() {
+		String shopper = "poller-" + UUID.randomUUID();
+		String told = soldOut();
+		join(shopper, told);
+		join(shopper, soldOut());
+		join(shopper, soldOut());
+		receive(told, 1);
+		AtomicInteger statements = new AtomicInteger();
+
+		List<WaitlistService.Place> mine = new TransactionTemplate(transactionManager).execute(status -> {
+			// Counted on this session alone: a timer's statements elsewhere are not the poll's.
+			entityManager.unwrap(Session.class).addEventListeners(new BaseSessionEventListener() {
+				@Override
+				public void jdbcExecuteStatementEnd() {
+					statements.incrementAndGet();
+				}
+			});
+			return waitlistService.mine(shopper);
+		});
+
+		assertThat(mine).hasSize(3);
+		assertThat(mine).filteredOn(place -> place.heldUntil() != null).hasSize(1);
+		assertThat(statements).hasValue(1);
 	}
 
 	@Test

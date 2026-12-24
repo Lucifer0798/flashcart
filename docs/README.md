@@ -108,6 +108,7 @@ Grouped by what they are about rather than by number. Chronological order is in
 - [0085](adr/0085-a-shed-checkout-comes-back.md) — A shed checkout comes back
 - [0086](adr/0086-a-full-heap-is-a-crash.md) — A full heap is a crash
 - [0087](adr/0087-what-expires-first-goes-first.md) — What expires first goes first
+- [0088](adr/0088-one-question-one-statement.md) — One question, one statement
 - [0028](adr/0028-looking-is-not-acting.md) — Looking is not acting
 - [0029](adr/0029-an-operator-read-was-a-silence.md) — An operator read was a silence
 - [0034](adr/0034-who-read-my-data.md) — Who read my data

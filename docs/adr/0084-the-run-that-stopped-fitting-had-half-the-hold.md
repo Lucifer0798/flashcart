@@ -94,7 +94,7 @@ little room to spare.
     is over twelve minutes. Dropped.
   - **Capping inventory at 40 Tomcat threads.** It made the run worse. Dropped.
   - **Answering the waitlist poll in one statement.** It halved the poll's time. It is kept unmerged for a separate
-    decision on its own merits.
+    decision on its own merits. *Since merged, by [ADR 0088](0088-one-question-one-statement.md).*
 
 ## What this leaves open
 
