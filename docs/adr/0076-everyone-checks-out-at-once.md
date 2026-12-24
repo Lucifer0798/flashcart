@@ -152,3 +152,8 @@ difference is several times the spread within either side.
 - **Building images in parallel crashed Docker Desktop.** Six Maven builds at once inside its 8 GB VM took the daemon
   down. The comparison scripts build one image at a time, but `docker compose build` with no service named still
   builds them all at once.
+  *Corrected on 2026-12-24: there were never six Maven builds. The Dockerfile's build stage is the same for every
+  service, so BuildKit runs it once however many images are asked for. Building all seven, measured with the stack
+  stopped and dependencies cached: one Maven process, 812 MB at its largest, about 750 MB less memory free in the VM,
+  19 s. Docker did crash during a build, but why is not known; containers from other work were running at the time.
+  Nothing needs limiting.*
