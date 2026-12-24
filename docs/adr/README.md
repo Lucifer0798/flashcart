@@ -92,3 +92,4 @@ when someone revisits it in six months.
 | [0085](0085-a-shed-checkout-comes-back.md) | A shed checkout comes back | Accepted |
 | [0086](0086-a-full-heap-is-a-crash.md) | A full heap is a crash | Accepted |
 | [0087](0087-what-expires-first-goes-first.md) | What expires first goes first | Accepted |
+| [0088](0088-one-question-one-statement.md) | One question, one statement | Accepted |

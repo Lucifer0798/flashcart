@@ -193,25 +193,17 @@ public class WaitlistService {
 		return new UnauthenticatedException("This account has been closed");
 	}
 
-	/** Every queue this shopper has joined, newest first, with a position for the ones still waiting. */
+	/**
+	 * Every queue this shopper has joined, newest first, with a position for the ones still waiting and
+	 * the live hold for the ones told. One statement: after a restock every waiter asks this every couple
+	 * of seconds, and the pool's connections are what the restock and the checkouts need too (ADR 0088).
+	 */
 	@Transactional(readOnly = true)
 	public List<Place> mine(String customerId) {
-		Instant now = clock.instant();
-		return waitlist.findByCustomerIdOrderByCreatedAtDesc(customerId).stream()
-				.map(entry -> switch (entry.getStatus()) {
-					case WAITING -> new Place(entry,
-							waitlist.countAhead(entry.getSku(), entry.getCreatedAt(), entry.getId()), false);
-					case NOTIFIED -> new Place(entry, null, false, liveHoldUntil(entry, now));
-					case CANCELLED -> new Place(entry, null, false);
-				})
+		return waitlist.poll(customerId, clock.instant(), WaitlistStatus.WAITING, WaitlistStatus.NOTIFIED,
+						ReservationStatus.HELD, HOLD_KEY_PREFIX).stream()
+				.map(polled -> new Place(polled.entry(), polled.ahead(), false, polled.heldUntil()))
 				.toList();
-	}
-
-	private Instant liveHoldUntil(WaitlistEntry entry, Instant now) {
-		return reservations.findByReservationKey(holdKey(entry.getId()))
-				.filter(hold -> hold.getStatus() == ReservationStatus.HELD && hold.getExpiresAt().isAfter(now))
-				.map(Reservation::getExpiresAt)
-				.orElse(null);
 	}
 
 	/**

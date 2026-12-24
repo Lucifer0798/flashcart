@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.flashcart.inventory.domain.ReservationStatus;
 import com.flashcart.inventory.domain.WaitlistEntry;
 import com.flashcart.inventory.domain.WaitlistStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -16,6 +17,39 @@ public interface WaitlistRepository extends JpaRepository<WaitlistEntry, UUID> {
 	Optional<WaitlistEntry> findBySkuAndCustomerIdAndStatus(String sku, String customerId, WaitlistStatus status);
 
 	List<WaitlistEntry> findByCustomerIdOrderByCreatedAtDesc(String customerId);
+
+	/**
+	 * A shopper's queues, newest first, each with its place while waiting and its hold while told: what
+	 * every waiter polls for after a restock. See ADR 0088.
+	 *
+	 * <p>One statement, because the poll is the busiest request at a restock and every statement holds a
+	 * pooled connection. Reading the entries, then counting ahead and fetching a hold for each one, took a
+	 * round trip per entry and loaded each hold with its lines only to read one column.
+	 *
+	 * <p>The place is the same count as {@link #countAhead}; the hold is the entry's reservation under its
+	 * hold key (the prefix and the entry id), shown only while it is still held and not yet lapsed.
+	 */
+	@Query("""
+			select new com.flashcart.inventory.repository.PolledEntry(w,
+			       case when w.status = :waiting then
+			            (select count(a) from WaitlistEntry a
+			              where a.sku = w.sku
+			                and a.status = :waiting
+			                and (a.createdAt, a.id) < (w.createdAt, w.id))
+			       end,
+			       case when w.status = :notified then
+			            (select r.expiresAt from Reservation r
+			              where r.reservationKey = concat(:holdKeyPrefix, cast(w.id as String))
+			                and r.status = :held
+			                and r.expiresAt > :now)
+			       end)
+			  from WaitlistEntry w
+			 where w.customerId = :customerId
+			 order by w.createdAt desc
+			""")
+	List<PolledEntry> poll(@Param("customerId") String customerId, @Param("now") Instant now,
+			@Param("waiting") WaitlistStatus waiting, @Param("notified") WaitlistStatus notified,
+			@Param("held") ReservationStatus held, @Param("holdKeyPrefix") String holdKeyPrefix);
 
 	/**
 	 * Tell the oldest {@code quantity} waiters, and nobody else.
