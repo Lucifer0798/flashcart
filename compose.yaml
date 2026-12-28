@@ -166,7 +166,7 @@ services:
       <<: *service-env
       SERVER_PORT: 8080
       JWT_SECRET: ${JWT_SECRET:-flashcart-development-secret-do-not-use-anywhere-real}
-      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      OTLP_TRACES_ENDPOINT: http://zipkin:9411/v1/traces
       FLASHCART_CATALOG_URI: http://catalog:8081
       FLASHCART_ORDER_URI: http://order:8082
       FLASHCART_USER_URI: http://user:8083
@@ -189,7 +189,7 @@ services:
     environment:
       <<: *service-env
       SERVER_PORT: 8081
-      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      OTLP_TRACES_ENDPOINT: http://zipkin:9411/v1/traces
       # `demo` adds classpath:db/seed to the Flyway locations, so a fresh stack comes up with a
       # catalog you can actually browse. Drop the profile for an empty one.
       SPRING_PROFILES_ACTIVE: demo
@@ -228,7 +228,7 @@ services:
       # for no benefit.
       FLASHCART_CATALOG_URL: http://catalog:8081
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      OTLP_TRACES_ENDPOINT: http://zipkin:9411/v1/traces
     ports:
       - "18082:8082"
     depends_on:
@@ -254,7 +254,7 @@ services:
     environment:
       <<: *service-env
       SERVER_PORT: 8083
-      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      OTLP_TRACES_ENDPOINT: http://zipkin:9411/v1/traces
       # `demo` adds classpath:db/seed to the Flyway locations, which is the only thing that creates
       # the development operator the harnesses sign in as. Drop the profile and there is no operator
       # account at all -- which is the correct state for anything that is not this stack.
@@ -301,7 +301,7 @@ services:
       SPRING_DATASOURCE_USERNAME: flashcart
       SPRING_DATASOURCE_PASSWORD: flashcart
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      OTLP_TRACES_ENDPOINT: http://zipkin:9411/v1/traces
       # The simulated provider picks its outcome from the amount's cents, so a declined or timed-out
       # checkout can be demonstrated with nothing but a product price — no test hook in the API.
       PAYMENT_DECLINE_CENTS: 13
@@ -340,7 +340,7 @@ services:
       # production answer; the alternatives exist to be measured, not chosen.
       RESERVATION_STRATEGY: ${RESERVATION_STRATEGY:-ATOMIC_UPDATE}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      OTLP_TRACES_ENDPOINT: http://zipkin:9411/v1/traces
       # The admission gate. It can only ever refuse; PostgreSQL still decides every reservation, so
       # losing Redis costs throughput and nothing else. Set AVAILABILITY_GATE_ENABLED=false to
       # take it out of the path and compare.
@@ -378,7 +378,7 @@ services:
       SPRING_DATASOURCE_USERNAME: flashcart
       SPRING_DATASOURCE_PASSWORD: flashcart
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+      OTLP_TRACES_ENDPOINT: http://zipkin:9411/v1/traces
     ports:
       - "18086:8086"
     depends_on:
@@ -395,7 +395,9 @@ services:
   # something worth tracing.
 
   prometheus:
-    image: prom/prometheus:v3.1.0
+    # 3.1.0 asks for metrics with an Accept header that names one parameter twice. Spring 7.1 refuses that, so
+    # all seven services read as down. See ADR 0089.
+    image: prom/prometheus:v3.16.0
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -493,8 +495,11 @@ services:
   # that can answer "where did this checkout actually go", which is the question failure injection
   # creates. Traces are lost on restart, which is correct for a laptop: they are for looking at a
   # failure you just caused, not for keeping.
+  #
+  # The Zipkin project's own server with its OTLP module added, because the plain image only reads
+  # Zipkin's format and OpenTelemetry no longer sends that. Same UI, same query API. See ADR 0089.
   zipkin:
-    image: openzipkin/zipkin:3.4
+    image: ghcr.io/openzipkin-contrib/zipkin-otel:0.3.0
     restart: unless-stopped
     environment:
       STORAGE_TYPE: mem

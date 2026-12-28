@@ -1049,6 +1049,10 @@ Zipkin keeps the newest 50,000 spans in memory and drops older traces, so a load
 anything else does, it exits and Docker starts it again, rather than sitting unhealthy until someone notices
 ([ADR 0086](docs/adr/0086-a-full-heap-is-a-crash.md)).
 
+The services send their traces in OpenTelemetry's own format, OTLP. The image is the Zipkin project's server with its
+OTLP module added, because the plain one does not read that format, and OpenTelemetry no longer publishes an exporter
+for Zipkin's ([ADR 0089](docs/adr/0089-the-reason-to-wait-is-gone.md)).
+
 The relay's Kafka template is deliberately **not** observation-enabled. Producer instrumentation
 injects whatever context the relay thread is in — its own scheduled tick — and would overwrite the
 buyer's trace with the sweeper's. See [ADR 0020](docs/adr/0020-a-trace-must-survive-the-outbox.md).
@@ -1104,19 +1108,19 @@ every test stayed green. `scripts/test-isolation-check.py` fails the build if a 
 | | |
 |---|---|
 | Java | 21 |
-| Spring Boot | 4.0.8 |
-| Spring Cloud | 2025.1.3 (Gateway 5.0.3) |
+| Spring Boot | 4.2.1 |
+| Spring Cloud | 2026.0.1 (Gateway 5.1.1) |
 | PostgreSQL | 17 |
 | Redis | 7 |
 | Kafka | 3.9 (KRaft, no ZooKeeper) |
 | Migrations | Flyway |
 | Metrics | Micrometer → Prometheus 3, Grafana 11 |
-| Tracing | Micrometer Tracing → OpenTelemetry → Zipkin 3 |
+| Tracing | Micrometer Tracing → OpenTelemetry → OTLP → Zipkin 3 |
 | Tests | JUnit 5, AssertJ, Testcontainers 2 |
 
-Boot 4.0.8 rather than the newer 4.1.x is deliberate: `spring-cloud-dependencies:2025.1.3` pins
-4.0.8, and the gateway is load-bearing enough that the tested pairing beats the minor bump. See
-[ADR 0002](docs/adr/0002-spring-boot-and-cloud-versions.md).
+Boot and Spring Cloud move together: each Spring Cloud release pins the Boot version it was tested with, and the
+gateway is load-bearing enough to stay on that pairing. Before raising either, read `<spring-boot.version>` in the
+Spring Cloud release's own pom. See [ADR 0089](docs/adr/0089-the-reason-to-wait-is-gone.md).
 
 ---
 

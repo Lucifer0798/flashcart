@@ -6,6 +6,7 @@ import java.util.Map;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
@@ -60,12 +61,10 @@ public final class ConsumerFactories {
 			KafkaProperties properties, KafkaConnectionDetails connectionDetails, String groupId,
 			Class<T> type, KafkaTemplate<String, Object> template) {
 
-		Map<String, Object> config = properties.buildConsumerProperties();
-		// Same override as the producer: buildConsumerProperties reads the raw spring.kafka.* values
-		// and ignores KafkaConnectionDetails, so a Testcontainers service connection or Boot's Docker
-		// Compose support would be silently overridden by whatever application.yml says.
-		config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,
-				connectionDetails.getConsumer().getBootstrapServers());
+		// Same as the producer: without the connection details, a Testcontainers service connection or
+		// Boot's Docker Compose support would be silently overridden by whatever application.yml says.
+		Map<String, Object> config = KafkaConfigBuilder.of(properties).consumer()
+				.withConnectionDetails(connectionDetails).build();
 		// Removed before the instance is supplied — see the class comment for why both together fail.
 		config.remove(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG);
 		config.remove(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG);

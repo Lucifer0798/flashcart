@@ -133,7 +133,8 @@ Grouped by what they are about rather than by number. Chronological order is in
 
 **Shape of the repository**
 - [0001 — One multi-module Maven repo, not seven](adr/0001-multi-module-monorepo.md)
-- [0002 — Spring Boot 4.0.8, not 4.1.x](adr/0002-spring-boot-and-cloud-versions.md)
+- [0002 — Spring Boot 4.0.8, not 4.1.x *(superseded by 0089)*](adr/0002-spring-boot-and-cloud-versions.md)
+- [0089 — The reason to wait is gone](adr/0089-the-reason-to-wait-is-gone.md)
 - [0049 — Loose ends](adr/0049-loose-ends.md)
 
 ## A note on what these documents claim

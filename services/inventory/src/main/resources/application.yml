@@ -74,6 +74,13 @@ management:
       probes:
         enabled: true
       show-details: when-authorized
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          # Zipkin, spoken to in OTLP. The old setting, management.tracing.export.zipkin.endpoint, is ignored
+          # without a word, and nothing is exported. See ADR 0089.
+          endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:9411/v1/traces}
   tracing:
     propagation:
       # W3C rather than Brave's default B3, because the outbox stores the trace context as a
@@ -85,11 +92,6 @@ management:
       # ones -- an injected failure, a compensation, a redelivery. Sampling at 10% would mostly
       # discard exactly the traces Phase 11 exists to look at. A real deployment would not do this.
       probability: ${TRACE_SAMPLING:1.0}
-    export:
-      zipkin:
-        # Boot 4 renamed this from management.zipkin.tracing.endpoint. The old key still appears in
-        # the configuration metadata, so it binds without complaint and exports nothing.
-        endpoint: ${ZIPKIN_ENDPOINT:http://localhost:9411/api/v2/spans}
 
 logging:
   pattern:

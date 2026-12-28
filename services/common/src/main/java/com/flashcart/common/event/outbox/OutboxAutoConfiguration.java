@@ -11,6 +11,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
@@ -68,9 +69,8 @@ public class OutboxAutoConfiguration {
 	@ConditionalOnProperty(name = "flashcart.outbox.enabled", havingValue = "true", matchIfMissing = true)
 	public KafkaTemplate<String, String> outboxKafkaTemplate(KafkaProperties properties,
 			KafkaConnectionDetails connectionDetails) {
-		Map<String, Object> config = properties.buildProducerProperties();
-		config.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
-				connectionDetails.getProducer().getBootstrapServers());
+		Map<String, Object> config = KafkaConfigBuilder.of(properties).producer()
+				.withConnectionDetails(connectionDetails).build();
 		config.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
 		config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
 		config.put(ProducerConfig.ACKS_CONFIG, "all");
