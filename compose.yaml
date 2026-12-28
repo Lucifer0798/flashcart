@@ -395,7 +395,9 @@ services:
   # something worth tracing.
 
   prometheus:
-    image: prom/prometheus:v3.1.0
+    # 3.1.0 asks for metrics with an Accept header that names one parameter twice. Spring 7.1 refuses that, so
+    # all seven services read as down. See ADR 0089.
+    image: prom/prometheus:v3.16.0
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml

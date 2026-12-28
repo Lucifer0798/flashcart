@@ -1216,7 +1216,11 @@ jobs:
             if [ "$UP" -ge 7 ]; then break; fi
             sleep 5
           done
-          test "$UP" -ge 7
+          test "$UP" -ge 7 || {
+            echo "Prometheus's own reasons:"
+            docker compose exec -T prometheus wget -qO- http://localhost:9090/api/v1/targets | grep -oE '"lastError":"([^"\\]|\\.)+"' | sort | uniq -c
+            exit 1
+          }
 
           # And the domain metrics must carry real values, not just exist. The checkout above went
           # through the saga, so a transition counter with no samples means the instrumentation is

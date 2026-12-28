@@ -34,6 +34,11 @@ plain Zipkin image does not read that, so compose runs the Zipkin project's buil
 `ghcr.io/openzipkin-contrib/zipkin-otel`. The address, the pages, the query API and the memory settings of
 [ADR 0086](0086-a-full-heap-is-a-crash.md) are the same.
 
+**Prometheus moves from 3.1.0 to 3.16.0.** The old one asks for metrics with an `Accept` header that names one
+parameter twice. Spring 7.0 let that pass and Spring 7.1 refuses it, so every service answered Prometheus with an error
+and all seven read as down. The new one sends a valid header. Keeping 3.1.0 and telling it to leave that format out
+should work too, but 3.1.0 is 12 security fixes behind.
+
 **Not chosen, for the traces:**
 
 - **The old exporter at its last version.** Nothing in Boot 4.2 would use it: every service would start, and send
@@ -58,6 +63,10 @@ plain Zipkin image does not read that, so compose runs the Zipkin project's buil
 - **The gateway**, old and new side by side: the same headers reach the service. The code that sets up its connection
   pool and DNS cache (ADRs 0074 to 0076) is the same in both versions.
 - **The catalog's API docs**, before and after: the same 22 operations, with no differences.
+- **The full stack, in CI.** Its first run found the Prometheus fault. No earlier check had, because a service's
+  metrics page is fine when anything but Prometheus asks for it.
+- **Prometheus 3.16.0**, on a data volume that 3.1.0 had written. It read a service of each kind, where 3.1.0 read
+  neither, and kept the earlier data. The alert rule tests pass on it, and an alert reached the sink.
 - **Two new checks in CI**, for what an upgrade can break without an error. Both were seen to fail first.
   - All seven services must appear in Zipkin. Before, three services in one trace were enough.
   - Every metric that an alert or the dashboard takes from a library must be exported. An alert on a name nobody
@@ -65,6 +74,9 @@ plain Zipkin image does not read that, so compose runs the Zipkin project's buil
 
 ## Consequences
 
+- Any other Prometheus pointed at these services has to be recent too. 3.1.0 reads them all as down; 3.14.0 already
+  sends the valid header.
+- When services cannot be read, CI now prints Prometheus's own reason for each, not only how many are up.
 - Kafka's client is now 4.4.0, and the broker is still 3.9. CI runs that pair.
 - The Zipkin image is at version 0.3.0, and larger: 399 MB, where the old one was 294 MB.
 - `TestRestTemplate`, in 16 test classes, is marked for removal, and `PostgreSQLContainer`, in 19, is deprecated.
@@ -86,3 +98,6 @@ CI could not see it, because all its requests come from one address anyway.
 This upgrade makes it simple to fix. With trusted proxies set, the new gateway drops what the client sent and writes the
 address it saw. The old one, with the same setting, still sent nothing. It changes what the limits do, so it is left for
 a record of its own.
+
+**A malformed `Accept` header gets a 500 from the services, where a 406 would be right.** That was already so too, but
+Spring 7.1 calls more headers malformed, so more requests can meet it.
