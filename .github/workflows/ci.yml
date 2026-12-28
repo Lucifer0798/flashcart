@@ -24,15 +24,27 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Every job that sets up Java shares one Maven cache, and the platform job builds the images from it. The
+      # Dockerfile is in the key because its Maven commands decide what the cache has to hold.
       - name: Set up JDK 21
+        id: java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
+          cache-dependency-path: |
+            **/pom.xml
+            Dockerfile
 
       - name: Compile everything, run the fast tests
         run: ./mvnw -B verify -DskipITs
+
+      - name: Fetch the rest of what the image build needs, when the cache is new
+        # The tests alone leave out plugins the Dockerfile's Maven commands use. This job saves the cache when it
+        # ends, and the jobs that need it start after that.
+        if: steps.java.outputs.cache-hit != 'true'
+        run: ./mvnw -B -q dependency:go-offline -DskipTests
 
       - name: Every endpoint is exercised by something
         run: |
@@ -126,6 +138,9 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+          cache-dependency-path: |
+            **/pom.xml
+            Dockerfile
 
       - name: Integration tests
         run: ./mvnw -B -pl services/${{ matrix.module }} -am verify -Dsurefire.skip=true
@@ -152,9 +167,36 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Set up JDK 21, for the Maven cache it restores
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            **/pom.xml
+            Dockerfile
+
+      - name: Give the image build the dependencies already cached
+        run: |
+          # The image build used to download every dependency from Maven Central on every run. Central refused a
+          # runner with 429 for twenty minutes, longer than any retry here waits, and main went red for it.
+          # This copies the runner's cache into the folder the Dockerfile's Maven steps mount at /root/.m2.
+          # Without it the images still build, from Central, so a failure here is a warning.
+          if [ ! -d "$HOME/.m2/repository" ]; then
+            echo "::warning::No Maven cache was restored; the image build will download everything from Maven Central"
+            exit 0
+          fi
+          docker build --progress plain --build-context runner="$HOME/.m2/repository" -f - "$(mktemp -d)" <<'EOF' \
+            || echo "::warning::Could not pass the Maven cache on; the image build will download from Maven Central"
+          FROM maven:3.9-eclipse-temurin-21
+          RUN --mount=type=cache,target=/root/.m2 --mount=type=bind,from=runner,target=/runner \
+              mkdir -p /root/.m2/repository && cp -r /runner/. /root/.m2/repository/ && du -sh /root/.m2/repository
+          EOF
+
       - name: Build all images
         run: |
-          # The image build downloads every dependency from Maven Central, which rate-limits busy runner addresses
+          # Anything the cache lacks still comes from Maven Central, which rate-limits busy runner addresses
           # with 429. .mvn/maven.config retries each download for longer; past that, one more attempt a minute
           # later, which reuses what the first already fetched. A build that fails on its merits fails twice.
           docker compose build || { echo "Image build failed; trying once more in 60 s"; sleep 60; docker compose build; }
