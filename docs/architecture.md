@@ -767,3 +767,8 @@ correctly configured while doing nothing:
 
 Four layers, each of which read as "configured" and produced no traces. This is the same failure this
 repository keeps meeting from a different direction: the thing that looks right and does nothing.
+
+*Boot 4.2 changed the last two. OpenTelemetry stopped publishing its Zipkin exporter, so traces now leave in OTLP,
+through `opentelemetry-exporter-otlp` and `management.opentelemetry.tracing.export.otlp.endpoint`. The Zipkin
+endpoint property is now the one that is ignored without complaint. See
+[ADR 0089](adr/0089-the-reason-to-wait-is-gone.md).*

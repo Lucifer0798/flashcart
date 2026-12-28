@@ -1233,6 +1233,18 @@ jobs:
           # present and sane -- drained, because everything above completed.
           docker compose exec -T prometheus wget -qO- 'http://localhost:9090/api/v1/query?query=max(flashcart_outbox_oldest_age_seconds)' | grep -q '"value"' || { echo "outbox gauge is missing"; exit 1; }
 
+          # These names belong to libraries, so an upgrade can change one with nothing failing: an alert on a
+          # metric nobody exports never fires. Read from the rules and the dashboard, so a new one is covered
+          # without editing this list. See ADR 0089.
+          LIBRARY=$(grep -rohE '\b(hikaricp|reactor|http|jvm|tomcat|kafka|jdbc|process|system|lettuce|executor|spring)_[a-z0-9_]+' \
+            infra/prometheus/rules.yml infra/grafana/dashboards | sort -u)
+          test "$(echo "$LIBRARY" | wc -l)" -ge 4
+          for METRIC in $LIBRARY; do
+            docker compose exec -T prometheus wget -qO- "http://localhost:9090/api/v1/query?query=count($METRIC)" | grep -q '"value"' \
+              || { echo "an alert or the dashboard reads $METRIC, and nothing exports it"; exit 1; }
+            echo "$METRIC is exported"
+          done
+
           # Grafana provisioned itself from the repo rather than from a volume someone edited by hand.
           docker compose exec -T grafana wget -qO- http://localhost:3000/api/dashboards/uid/flashcart-overview | grep -q '"title"' 
           echo "grafana dashboard provisioned"
@@ -1313,6 +1325,14 @@ jobs:
           # request reached order, and the relay's send carried that same trace into a consumer.
           test "$SERVICES" -ge 3
           echo "$SPANS" | grep -oE '"serviceName":"[a-z-]+"' | sort -u
+
+          # Three shows that a trace crosses the bus. It would not notice one service sending nothing, and each
+          # has its own copy of the settings. Get one name wrong and it is ignored without an error. ADR 0089.
+          TRACED=$(docker compose exec -T zipkin wget -qO- http://localhost:9411/api/v2/services)
+          for s in gateway catalog order user payment inventory shipping; do
+            echo "$TRACED" | grep -q "\"flashcart-$s\"" || { echo "nothing from $s reached Zipkin: $TRACED"; exit 1; }
+          done
+          echo "all seven services reach Zipkin"
 
       - name: Nothing was dead-lettered
         run: |

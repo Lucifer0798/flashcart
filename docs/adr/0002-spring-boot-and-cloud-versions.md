@@ -1,6 +1,6 @@
 # 0002 — Spring Boot 4.0.8, not the newer 4.1.x
 
-**Status:** Accepted · **Date:** 2026-08-27 · **Phase:** 1
+**Status:** Superseded by [ADR 0089](0089-the-reason-to-wait-is-gone.md) · **Date:** 2026-08-27 · **Phase:** 1
 
 ## Context
 

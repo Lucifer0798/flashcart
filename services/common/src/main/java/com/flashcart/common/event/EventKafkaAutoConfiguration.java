@@ -7,6 +7,7 @@ import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
@@ -46,14 +47,12 @@ public class EventKafkaAutoConfiguration {
 	@ConditionalOnMissingBean
 	public ProducerFactory<String, Object> flashcartProducerFactory(KafkaProperties properties,
 			KafkaConnectionDetails connectionDetails) {
-		Map<String, Object> config = properties.buildProducerProperties();
-		// buildProducerProperties reads the raw spring.kafka.* properties and knows nothing about
-		// KafkaConnectionDetails, so anything that supplies the broker address that way — Testcontainers
-		// service connections, Boot's Docker Compose support, a service binding — would be silently
-		// ignored in favour of whatever application.yml happens to say. Spring Boot's own producer
-		// auto-configuration applies the same override for the same reason.
-		config.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
-				connectionDetails.getProducer().getBootstrapServers());
+		// The properties alone are the raw spring.kafka.* values. Without the connection details, anything
+		// that supplies the broker address that way — Testcontainers service connections, Boot's Docker
+		// Compose support, a service binding — would be silently ignored in favour of whatever
+		// application.yml happens to say. Spring Boot's own producer auto-configuration adds them too.
+		Map<String, Object> config = KafkaConfigBuilder.of(properties).producer()
+				.withConnectionDetails(connectionDetails).build();
 		config.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
 		// JacksonJsonSerializer, not the older JsonSerializer: Boot 4 ships Jackson 3, and the
 		// legacy serializer is compiled against Jackson 2's com.fasterxml types.

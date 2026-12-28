@@ -33,8 +33,8 @@ import com.flashcart.inventory.service.ReservationService;
 import com.flashcart.inventory.service.StockService;
 import com.flashcart.inventory.service.WaitlistService;
 import jakarta.persistence.EntityManager;
-import org.hibernate.BaseSessionEventListener;
 import org.hibernate.Session;
+import org.hibernate.SessionEventListener;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -602,7 +602,7 @@ class WaitlistIT extends AbstractInventoryIT {
 
 		List<WaitlistService.Place> mine = new TransactionTemplate(transactionManager).execute(status -> {
 			// Counted on this session alone: a timer's statements elsewhere are not the poll's.
-			entityManager.unwrap(Session.class).addEventListeners(new BaseSessionEventListener() {
+			entityManager.unwrap(Session.class).addEventListeners(new SessionEventListener() {
 				@Override
 				public void jdbcExecuteStatementEnd() {
 					statements.incrementAndGet();
